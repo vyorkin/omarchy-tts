@@ -87,7 +87,7 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
 
-    text: "󰕾"
+    text: "T"
     active: root.speaking
     tooltipText: root.speaking
       ? "Speaking — right-click to stop"
