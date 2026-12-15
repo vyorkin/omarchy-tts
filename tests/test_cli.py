@@ -51,6 +51,8 @@ class CliConfigTests(unittest.TestCase):
                     "XDG_RUNTIME_DIR": self.temp.name,
                     "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent"}
         self.env.pop("HYPRLAND_INSTANCE_SIGNATURE", None)
+        # Selection reads fall back to X11; keep ambient X11 out of the tests.
+        self.env.pop("DISPLAY", None)
         self.env.pop("OPENAI_API_KEY", None)
         self.env.pop("ELEVENLABS_API_KEY", None)
         self.env.pop("GOOGLE_API_KEY", None)
@@ -250,6 +252,55 @@ class CliConfigTests(unittest.TestCase):
         self.run_speak("--clipboard", "--provider", "capturetest")
         self.assertEqual(captured.read_text().strip(),
                          "Preferred clipboard text.")
+
+    def _x11_selection_env(self, primary="", clipboard=""):
+        tools = Path(self.temp.name, "x11-tools")
+        providers = Path(self.temp.name, "omarchy-tts", "providers")
+        tools.mkdir()
+        providers.mkdir(parents=True)
+        captured = Path(self.temp.name, "spoken-text")
+
+        wl_paste = tools / "wl-paste"
+        wl_paste.write_text(
+            "#!/usr/bin/env bash\n"
+            "if [[ ${1:-} == --primary ]]; then echo 'Nothing is copied' >&2; exit 1; fi\n"
+            "if [[ ${1:-} == --list-types ]]; then printf 'image/png\\n'; exit 0; fi\n"
+            "exit 1\n"
+        )
+        wl_paste.chmod(0o755)
+        python3 = tools / "python3"
+        python3.write_text(
+            "#!/usr/bin/env bash\n"
+            "case ${1:-} in\n"
+            "  */lib/x11-selection.py)\n"
+            "    if [[ ${2:-} == primary ]]; then printf '%s' \"${FAKE_X11_PRIMARY:-}\"\n"
+            "    else printf '%s' \"${FAKE_X11_CLIPBOARD:-}\"; fi\n"
+            "    exit 0 ;;\n"
+            "esac\n"
+            f"exec {sys.executable} \"$@\"\n"
+        )
+        python3.chmod(0o755)
+        provider = providers / "capturetest"
+        provider.write_text(
+            "#!/usr/bin/env bash\n# desc: capture speech input\n# kind: local\n"
+            "cat > \"$CAPTURED_TEXT\"\n"
+        )
+        provider.chmod(0o755)
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        self.env["CAPTURED_TEXT"] = str(captured)
+        self.env["FAKE_X11_PRIMARY"] = primary
+        self.env["FAKE_X11_CLIPBOARD"] = clipboard
+        return captured
+
+    def test_selection_falls_back_to_x11_primary_selection(self):
+        captured = self._x11_selection_env(primary="Text selected in sioyek.")
+        self.run_speak("--selection", "--provider", "capturetest")
+        self.assertEqual(captured.read_text().strip(), "Text selected in sioyek.")
+
+    def test_clipboard_falls_back_to_x11_clipboard_text(self):
+        captured = self._x11_selection_env(clipboard="Text copied in sioyek.")
+        self.run_speak("--clipboard", "--provider", "capturetest")
+        self.assertEqual(captured.read_text().strip(), "Text copied in sioyek.")
 
     def test_screen_capture_never_falls_back_to_all_monitors(self):
         tools = Path(self.temp.name, "screen-tools")

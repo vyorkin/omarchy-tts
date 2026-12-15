@@ -1270,11 +1270,25 @@ if [[ ${#WORDS[@]} -gt 0 ]]; then
 else
   case "$SOURCE" in
     selection)
-      capture_rc=0
-      TEXT="$(capture_command_bounded "$INPUT_MAX_BYTES" \
-        wl-paste --primary --no-newline 2>/dev/null)" || capture_rc=$?
-      [[ $capture_rc -ne 65 ]] || die "selection is larger than the 1 MiB safety limit"
-      [[ $capture_rc -eq 0 ]] || die "could not read the current selection"
+      # Prefer a readable X11 PRIMARY selection: Hyprland does not mirror
+      # XWayland selections (e.g. sioyek) into the Wayland primary, and its
+      # own mirror of a Wayland selection is not readable through Xlib.
+      x11_rc=0
+      x11_text="$(capture_command_bounded "$INPUT_MAX_BYTES" \
+        python3 "$PLUGIN_DIR/lib/x11-selection.py" primary 2>/dev/null)" || x11_rc=$?
+      [[ $x11_rc -ne 65 ]] || die "selection is larger than the 1 MiB safety limit"
+      if [[ $x11_rc -eq 0 && -n "${x11_text//[[:space:]]/}" ]]; then
+        TEXT="$x11_text"
+      else
+        capture_rc=0
+        TEXT="$(capture_command_bounded "$INPUT_MAX_BYTES" \
+          wl-paste --primary --no-newline 2>/dev/null)" || capture_rc=$?
+        [[ $capture_rc -ne 65 ]] || die "selection is larger than the 1 MiB safety limit"
+        if [[ $capture_rc -eq 1 ]]; then
+          capture_rc=0   # nothing highlighted: let the empty-text notice handle it
+        fi
+        [[ $capture_rc -eq 0 ]] || die "could not read the current selection"
+      fi
       ;;
     clipboard)
       clipboard_types="$(wl-paste --list-types 2>/dev/null || true)"
@@ -1283,7 +1297,14 @@ else
       # Prefer actual text when the source supplies both representations. If
       # it is image-only, route it through the same private OCR pipeline as a
       # screen capture instead of feeding binary data to a speech provider.
-      if [[ -n "$text_mime" ]]; then
+      x11_rc=0
+      x11_text="$(capture_command_bounded "$INPUT_MAX_BYTES" \
+        python3 "$PLUGIN_DIR/lib/x11-selection.py" clipboard 2>/dev/null)" || x11_rc=$?
+      [[ $x11_rc -ne 65 ]] || die "clipboard text is larger than the 1 MiB safety limit"
+      [[ $x11_rc -eq 0 ]] || x11_text=""
+      if [[ -n "${x11_text//[[:space:]]/}" ]]; then
+        TEXT="$x11_text"
+      elif [[ -n "$text_mime" ]]; then
         capture_rc=0
         TEXT="$(capture_command_bounded "$INPUT_MAX_BYTES" \
           wl-paste --type "$text_mime" --no-newline 2>/dev/null)" || capture_rc=$?
