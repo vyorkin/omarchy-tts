@@ -316,6 +316,8 @@ def active_conflicting_chords(config: dict) -> list[str]:
     occupied = set()
     if not isinstance(active, list):
         raise RuntimeError("Hyprland returned an unreadable shortcut list")
+    own_labels = {item["label"]: chord_signature(item["chord"])
+                  for item in config.values()}
     for binding in active:
         if not isinstance(binding, dict):
             continue
@@ -326,6 +328,12 @@ def active_conflicting_chords(config: dict) -> list[str]:
         signature = (modmask, str(binding.get("key", "")).upper())
         command = str(binding.get("arg", ""))
         if is_our_command(command):
+            continue
+        # Omarchy's Lua bindings report dispatcher "__lua" and a numeric arg,
+        # not the command line, so our own managed block would otherwise look
+        # like a conflict. The label is written by that block.
+        if (binding.get("dispatcher") == "__lua"
+                and own_labels.get(str(binding.get("description", ""))) == signature):
             continue
         legacy_action = legacy_command_action(command)
         if (legacy_action is not None

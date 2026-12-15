@@ -798,6 +798,26 @@ class CliConfigTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True)
         self.assertIn("SUPER + ALT + E", json.loads(status.stdout)["conflicts"])
 
+    def test_binding_manager_recognizes_own_lua_bindings_as_not_conflicting(self):
+        tools = Path(self.temp.name, "lua-tools")
+        tools.mkdir()
+        hyprctl = tools / "hyprctl"
+        hyprctl.write_text(
+            "#!/usr/bin/env bash\n"
+            "if [[ $1 == binds ]]; then\n"
+            "  printf '%s\\n' '[{\"modmask\":72,\"key\":\"A\",\"dispatcher\":\"__lua\",\"arg\":\"429\",\"description\":\"Speak clipboard\"},"
+            "{\"modmask\":72,\"key\":\"E\",\"dispatcher\":\"__lua\",\"arg\":\"430\",\"description\":\"Other\"}]'\n"
+            "else exit 0; fi\n"
+        )
+        hyprctl.chmod(0o755)
+        self.env["PATH"] = f"{tools}:{self.env['PATH']}"
+        self.env["HYPRLAND_INSTANCE_SIGNATURE"] = "test"
+        status = subprocess.run([BINDINGS, "status"], env=self.env,
+                                capture_output=True, text=True, check=True)
+        conflicts = json.loads(status.stdout)["conflicts"]
+        self.assertNotIn("SUPER + ALT + A", conflicts)
+        self.assertIn("SUPER + ALT + E", conflicts)
+
     def test_binding_manager_fails_closed_when_active_bindings_are_unreadable(self):
         tools = Path(self.temp.name, "broken-hypr-tools")
         tools.mkdir()
